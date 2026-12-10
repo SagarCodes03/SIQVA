@@ -1,8 +1,13 @@
 """Tests verifying reproduction scope and honesty in generated scripts for all 13 intents."""
 
+import ast
+import importlib
+import inspect
+
 import pytest
 
 from siqva.card import UNSUPPORTED_SCRIPT_PLOT_INTENTS, build_card, generate_script
+from siqva.floatindex import FloatIndex
 from siqva.spec import (
     BoundingBox,
     DataMode,
@@ -64,4 +69,52 @@ def test_generate_script_chunked_reproducibility_honesty(intent, sample_fetch_re
         assert f"data fetch, QC filtering, and profile counts for {intent.value} analysis" in script
 
     compile(script, f"<script_chunked_{intent.value}>", "exec")
+
+
+def test_generate_script_basin_query_compiles_and_resolves_real_symbols(sample_fetch_result):
+    """Basin reproduction scripts must parse cleanly and import/call only real SIQVA symbols."""
+    spec = QuerySpec(
+        basin="Indian Ocean",
+        date_range=DateRange(start="2022-01-01", end="2022-01-31"),
+        variables=[Variable.TEMP, Variable.PSAL],
+        depth_range=DepthRange(min_depth=0.0, max_depth=500.0),
+        mode=DataMode.RESEARCH,
+        intent=Intent.PROFILE,
+    )
+    card = build_card(spec, sample_fetch_result, None)
+    script = generate_script(card)
+
+    assert "siqva.sampler" not in script
+    assert "sample_profiles" not in script
+
+    tree = ast.parse(script)
+    compile(tree, "<script_basin>", "exec")
+
+    imported_symbols = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom):
+            assert node.module is not None
+            mod = importlib.import_module(node.module)
+            for alias in node.names:
+                assert hasattr(mod, alias.name), f"{node.module} missing symbol {alias.name}"
+                imported_symbols[alias.asname or alias.name] = getattr(mod, alias.name)
+        elif isinstance(node, ast.Import):
+            for alias in node.names:
+                importlib.import_module(alias.name)
+
+    assert "fetch_sample" in imported_symbols
+    assert "load_float_index" in imported_symbols
+    assert "QuerySpec" in imported_symbols
+    assert hasattr(FloatIndex, "select_sample")
+
+    # Verify calls to select_sample and fetch_sample match real signatures
+    select_sig = inspect.signature(FloatIndex.select_sample)
+    fetch_sig = inspect.signature(imported_symbols["fetch_sample"])
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "select_sample":
+            for kw in node.keywords:
+                assert kw.arg in select_sig.parameters
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "fetch_sample":
+            for kw in node.keywords:
+                assert kw.arg in fetch_sig.parameters
 
