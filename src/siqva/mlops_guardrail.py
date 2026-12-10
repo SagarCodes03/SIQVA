@@ -32,11 +32,15 @@ def is_guardrail_enabled() -> bool:
     """Check if MLOps guardrail and telemetry logging are enabled.
 
     Can be controlled via:
+    - SIQVA_ADMIN=1 (required; MLOps is strictly disabled for non-admins)
     - Streamlit session state toggle: st.session_state["enable_mlops_guardrail"] (sidebar toggle)
     - Environment variable: SIQVA_MLOPS_GUARDRAIL=0/1
-    - SIQVA_ADMIN=1
     """
-    # 1. Streamlit session state toggle has highest priority in interactive UI
+    # 1. Require SIQVA_ADMIN=1 first across both UI and non-UI callers
+    if os.environ.get("SIQVA_ADMIN", "0").strip() != "1":
+        return False
+
+    # 2. Streamlit session state toggle takes precedence for interactive admins
     try:
         import streamlit as st
 
@@ -44,10 +48,6 @@ def is_guardrail_enabled() -> bool:
             return bool(st.session_state["enable_mlops_guardrail"])
     except Exception:
         pass
-
-    # 2. In non-UI environments (CLI/tests), require SIQVA_ADMIN=1 unless explicitly enabled
-    if os.environ.get("SIQVA_ADMIN", "0").strip() != "1":
-        return False
 
     env_val = os.environ.get("SIQVA_MLOPS_GUARDRAIL", "1").strip().lower()
     if env_val in ("0", "false", "no", "off"):

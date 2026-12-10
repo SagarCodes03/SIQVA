@@ -270,6 +270,14 @@ def test_mlops_page_and_toggle_hidden_without_admin(tmp_path):
         guardrail_toggles = [t for t in at.toggle if t.key == "sidebar_guardrail_toggle"]
         assert len(guardrail_toggles) == 0, "sidebar_guardrail_toggle must be hidden without SIQVA_ADMIN"
 
+        # Attempting to navigate directly to active_page='mlops' via session_state must redirect non-admins
+        at.session_state["active_page"] = "mlops"
+        at.run(timeout=30)
+        assert len(at.exception) == 0
+        assert at.session_state["active_page"] != "mlops"
+        page_mlops_toggles = [t for t in at.toggle if t.key == "page_mlops_toggle_btn"]
+        assert len(page_mlops_toggles) == 0
+
     # 2. With SIQVA_ADMIN=1
     with patch("siqva.card.DEFAULT_DB_PATH", db_file), \
          patch("siqva.chat.DEFAULT_DB_PATH", db_file), \
@@ -284,4 +292,12 @@ def test_mlops_page_and_toggle_hidden_without_admin(tmp_path):
         assert len(admin_btns) == 1, "nav_mlops_btn must be visible with SIQVA_ADMIN=1"
         admin_toggles = [t for t in at_admin.toggle if t.key == "sidebar_guardrail_toggle"]
         assert len(admin_toggles) == 1, "sidebar_guardrail_toggle must be visible with SIQVA_ADMIN=1"
+
+        # Admin can reach the MLOps page
+        admin_btns[0].click()
+        at_admin.run(timeout=30)
+        assert len(at_admin.exception) == 0
+        assert at_admin.session_state["active_page"] == "mlops"
+        page_mlops_toggles = [t for t in at_admin.toggle if t.key == "page_mlops_toggle_btn"]
+        assert len(page_mlops_toggles) == 1
 

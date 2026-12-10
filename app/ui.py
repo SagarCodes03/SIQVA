@@ -704,7 +704,10 @@ _ALL_REGION_NAMES = sorted(KNOWN_REGIONS.keys())
 # ---------------------------------------------------------------------------
 # Session State Initialization & Navigation State Handlers
 # ---------------------------------------------------------------------------
+is_admin = os.environ.get("SIQVA_ADMIN", "0").strip() == "1"
 if "active_page" not in st.session_state:
+    st.session_state["active_page"] = "query"
+elif st.session_state["active_page"] == "mlops" and not is_admin:
     st.session_state["active_page"] = "query"
 if "delivery_mode" not in st.session_state:
     st.session_state["delivery_mode"] = "research"
@@ -1476,7 +1479,7 @@ with st.sidebar:
     is_plots = st.session_state["active_page"] == "plots"
     is_compare = st.session_state["active_page"] == "compare"
     is_sources = st.session_state["active_page"] == "sources"
-    is_mlops = st.session_state["active_page"] == "mlops"
+    is_mlops = is_admin and st.session_state["active_page"] == "mlops"
 
     q_label = "●  New chat" if is_query else "○  New chat"
     p_label = "●  Plot Graph" if is_plots else "○  Plot Graph"
@@ -1484,7 +1487,7 @@ with st.sidebar:
     s_label = "●  Sources" if is_sources else "○  Sources"
     m_label = "●  MLOps & Telemetry" if is_mlops else "○  MLOps & Telemetry"
 
-    active_nav_key = "nav_query_btn" if is_query else ("nav_plot_btn" if is_plots else ("nav_compare_btn" if is_compare else ("nav_sources_btn" if is_sources else "nav_mlops_btn")))
+    active_nav_key = "nav_query_btn" if is_query else ("nav_plot_btn" if is_plots else ("nav_compare_btn" if is_compare else ("nav_sources_btn" if is_sources else ("nav_mlops_btn" if is_mlops else "nav_query_btn"))))
     st.markdown(
         f"""
         <style>
@@ -1522,9 +1525,10 @@ with st.sidebar:
         st.session_state["active_page"] = "sources"
         st.rerun()
 
-    if st.button(m_label, use_container_width=True, key="nav_mlops_btn"):
-        st.session_state["active_page"] = "mlops"
-        st.rerun()
+    if is_admin:
+        if st.button(m_label, use_container_width=True, key="nav_mlops_btn"):
+            st.session_state["active_page"] = "mlops"
+            st.rerun()
 
     st.divider()
     st.markdown(
@@ -1539,16 +1543,17 @@ with st.sidebar:
         key="sidebar_delivery_mode_selector",
     )
 
-    st.markdown(
-        "<div style='color: #64748B; font-size: 0.70rem; font-weight: 600; letter-spacing: 0.06em; margin: 12px 0 4px 2px;'>MLOPS GUARDRAIL</div>",
-        unsafe_allow_html=True,
-    )
-    st.session_state["enable_mlops_guardrail"] = st.toggle(
-        "MLOps Guardrail",
-        value=st.session_state.get("enable_mlops_guardrail", True),
-        key="sidebar_guardrail_toggle",
-        help="Toggle MLOps guardrail classification, drift tracking, and active learning logging on/off.",
-    )
+    if is_admin:
+        st.markdown(
+            "<div style='color: #64748B; font-size: 0.70rem; font-weight: 600; letter-spacing: 0.06em; margin: 12px 0 4px 2px;'>MLOPS GUARDRAIL</div>",
+            unsafe_allow_html=True,
+        )
+        st.session_state["enable_mlops_guardrail"] = st.toggle(
+            "MLOps Guardrail",
+            value=st.session_state.get("enable_mlops_guardrail", True),
+            key="sidebar_guardrail_toggle",
+            help="Toggle MLOps guardrail classification, drift tracking, and active learning logging on/off.",
+        )
 
     st.markdown(
         "<div style='color: #64748B; font-size: 0.70rem; font-weight: 600; letter-spacing: 0.06em; margin: 12px 0 6px 2px;'>QUICK TEMPLATES</div>",
@@ -1921,7 +1926,7 @@ elif st.session_state["active_page"] == "sources":
 # ---------------------------------------------------------------------------
 # PAGE 5: MLOPS GOVERNANCE & TELEMETRY
 # ---------------------------------------------------------------------------
-elif st.session_state["active_page"] == "mlops":
+elif st.session_state["active_page"] == "mlops" and os.environ.get("SIQVA_ADMIN", "0").strip() == "1":
     c_mhead, c_mtog = st.columns([3, 1])
     with c_mhead:
         _render_top_bar(
