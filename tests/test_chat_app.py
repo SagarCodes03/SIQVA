@@ -287,3 +287,103 @@ def test_chat_navigation_to_plot_graph_and_compare_runs(tmp_path):
         at.button(key="nav_query_btn").click().run(timeout=30)
         assert len(at.exception) == 0
         assert at.session_state["active_page"] == "query"
+
+
+def test_compare_runs_honours_sampling_constraint(tmp_path):
+    """Compare Runs must preserve saved sample sizes (12/24/48) and allow switching sample constraint."""
+    from siqva.card import build_card, save_card
+    from siqva.pipeline import PipelineStatus
+    from siqva.spec import DataMode, DateRange, Intent, QuerySpec, Variable
+
+    db_file = tmp_path / "cards.sqlite"
+    cache_dir = tmp_path / "cache"
+    df_fixture = pd.read_parquet(FIXTURE_PATH)
+
+    spec_a = QuerySpec(
+        basin="Indian Ocean",
+        date_range=DateRange(start="2022-01-01", end="2022-01-31"),
+        variables=[Variable.TEMP, Variable.PSAL],
+        depth_range=DepthRange(min_depth=0.0, max_depth=500.0),
+        mode=DataMode.RESEARCH,
+        intent=Intent.PROFILE,
+    )
+    spec_b = QuerySpec(
+        basin="Atlantic Ocean",
+        date_range=DateRange(start="2022-02-01", end="2022-02-28"),
+        variables=[Variable.TEMP, Variable.PSAL],
+        depth_range=DepthRange(min_depth=0.0, max_depth=500.0),
+        mode=DataMode.RESEARCH,
+        intent=Intent.PROFILE,
+    )
+
+    def _make_sample_res(spec, n_sel: int) -> FetchResult:
+        return FetchResult(
+            status=FetchStatus.SUCCESS,
+            data=df_fixture,
+            is_cached=True,
+            cache_key=spec.fetch_key(),
+            metadata=FetchMetadata(
+                src="erddap",
+                source="erddap",
+                argopy_version="1.5.0",
+                xarray_version="2026.9.0",
+                fetch_timestamp="2026-11-07T12:00:00Z",
+                row_count=len(df_fixture),
+                profile_count=n_sel,
+                data_hash=f"hash_{n_sel}",
+                fetch_key=spec.fetch_key(),
+            ),
+            effective_depth_range=spec.depth_range,
+            profile_count_verified=True,
+            profile_count=n_sel,
+            is_sample=True,
+            n_selected=n_sel,
+            n_available=200,
+            method=f"Sample of {n_sel} profiles",
+            seed=42,
+        )
+
+    card_b = build_card(spec_b, _make_sample_res(spec_b, 12), question="Atlantic sample").model_copy(
+        update={"created_at": "2026-01-01T10:00:00Z"}
+    )
+    card_a = build_card(spec_a, _make_sample_res(spec_a, 24), question="Indian sample").model_copy(
+        update={"created_at": "2026-01-01T11:00:00Z"}
+    )
+    save_card(card_b, db_path=db_file)
+    save_card(card_a, db_path=db_file)
+
+    captured_calls: list[dict[str, object]] = []
+
+    def _mock_fetch_sample(spec, **kwargs):
+        n_req = kwargs.get("sample_n") or 12
+        captured_calls.append({"basin": spec.basin, "sample_n": kwargs.get("sample_n")})
+        return _make_sample_res(spec, int(n_req))
+
+    with patch("siqva.card.DEFAULT_DB_PATH", db_file), \
+         patch("siqva.chat.DEFAULT_DB_PATH", db_file), \
+         patch("siqva.fetcher.DEFAULT_CACHE_DIR", cache_dir), \
+         patch("siqva.fetcher.fetch_sample", _mock_fetch_sample), \
+         patch.dict("os.environ", {"SIQVA_STREAM": "0"}):
+
+        at = AppTest.from_file(UI_PATH)
+        at.run(timeout=30)
+        assert len(at.exception) == 0
+
+        # Navigate to Compare Runs; Auto setting preserves card_a sample_n=24 and card_b sample_n=12
+        at.button(key="nav_compare_btn").click().run(timeout=30)
+        assert len(at.exception) == 0
+        assert at.session_state["active_page"] == "compare"
+
+        assert len(captured_calls) == 2
+        assert captured_calls[0]["sample_n"] == 24
+        assert captured_calls[1]["sample_n"] == 12
+        assert any("Sample: 24 of 200 profiles" in elem.value for elem in at.info)
+
+        # Switch Compare Runs sample constraint explicitly to 48 profiles
+        captured_calls.clear()
+        sample_sel = [s for s in at.selectbox if s.key == "compare_sample_size"][0]
+        sample_sel.set_value(48).run(timeout=30)
+        assert len(at.exception) == 0
+        assert len(captured_calls) == 2
+        assert all(c["sample_n"] == 48 for c in captured_calls)
+        assert any("Sample: 48 of 200 profiles" in elem.value for elem in at.info)

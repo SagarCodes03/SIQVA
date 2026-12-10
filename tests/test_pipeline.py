@@ -132,3 +132,34 @@ def test_pipeline_save_card_failure_survives_with_warning(sample_spec, mock_fetc
     assert "map" in res.figures
     assert res.warning == "Result could not be saved to history"
     assert "Result could not be saved to history" in res.warnings
+
+
+def test_run_spec_full_ignores_sample_n_and_card_preserves_sample_metadata(sample_spec, mock_fetch_result, tmp_path):
+    """run_spec handles optional sample_n safely on FULL plans and QueryCard persists sample fields."""
+    db_file = tmp_path / "cards.sqlite"
+    res = run_spec(
+        sample_spec,
+        db_path=db_file,
+        fetcher_fn=lambda *a, **kw: mock_fetch_result,
+        sample_n=24,
+    )
+    assert res.status == PipelineStatus.SUCCESS
+    assert res.card is not None
+    assert res.card.is_sample is False
+    assert res.card.sample_n is None
+
+    from siqva.card import build_card, load_card, save_card
+
+    sampled_fetch = mock_fetch_result.model_copy(
+        update={"is_sample": True, "n_selected": 24, "n_available": 120, "profile_count": 24}
+    )
+    sampled_card = build_card(sample_spec, sampled_fetch)
+    assert sampled_card.is_sample is True
+    assert sampled_card.sample_n == 24
+    assert sampled_card.n_available == 120
+    save_card(sampled_card, db_path=db_file)
+    reloaded = load_card(sampled_card.card_id, db_path=db_file)
+    assert reloaded is not None
+    assert reloaded.is_sample is True
+    assert reloaded.sample_n == 24
+    assert reloaded.n_available == 120

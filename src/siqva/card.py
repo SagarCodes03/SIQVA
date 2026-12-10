@@ -31,8 +31,10 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
 DEFAULT_DB_PATH = PROJECT_ROOT / "data" / "cards.sqlite"
 
 
-def _resolve_db_path(db_path: Path | str) -> Path:
+def _resolve_db_path(db_path: Optional[Path | str] = None) -> Path:
     """Resolve database path relative to project root if not absolute."""
+    if db_path is None:
+        db_path = DEFAULT_DB_PATH
     path = Path(db_path)
     if not path.is_absolute():
         return PROJECT_ROOT / path
@@ -67,6 +69,9 @@ class QueryCard(BaseModel):
     chunks: Optional[list[str]] = None
     session_id: Optional[str] = None
     guardrail_disabled: bool = False
+    is_sample: bool = False
+    sample_n: Optional[int] = None
+    n_available: Optional[int] = None
 
     @property
     def region_name(self) -> str:
@@ -145,6 +150,12 @@ def build_card(
     if chunks is None and is_chunked_spec(spec):
         chunks = [label for _, label in split_date_range_into_months(spec.date_range)]
 
+    is_sample_flag = bool(getattr(fetch_result, "is_sample", False))
+    selected_n = getattr(fetch_result, "n_selected", None) if is_sample_flag else None
+    if is_sample_flag and selected_n is None and p_count > 0:
+        selected_n = p_count
+    avail_n = getattr(fetch_result, "n_available", None) if is_sample_flag else None
+
     return QueryCard(
         card_id=c_id,
         spec=spec,
@@ -169,6 +180,9 @@ def build_card(
         chunks=chunks,
         session_id=session_id,
         guardrail_disabled=guardrail_disabled,
+        is_sample=is_sample_flag,
+        sample_n=selected_n,
+        n_available=avail_n,
     )
 
 
@@ -412,7 +426,7 @@ def _init_db(conn: sqlite3.Connection) -> None:
         conn.execute("CREATE INDEX IF NOT EXISTS idx_created_at ON query_cards (created_at DESC)")
 
 
-def save_card(card: QueryCard, db_path: Path | str = DEFAULT_DB_PATH) -> str:
+def save_card(card: QueryCard, db_path: Optional[Path | str] = None) -> str:
     """Save a QueryCard to the SQLite store."""
     path = _resolve_db_path(db_path)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -450,7 +464,7 @@ def is_history_shared() -> bool:
 def load_card(
     card_id: str,
     session_id: Optional[str] = None,
-    db_path: Path | str = DEFAULT_DB_PATH,
+    db_path: Optional[Path | str] = None,
 ) -> Optional[QueryCard]:
     """Load a QueryCard from SQLite by card_id (or spec_hash fallback)."""
     path = _resolve_db_path(db_path)
@@ -476,7 +490,7 @@ def load_card(
 def list_cards(
     limit: int = 50,
     session_id: Optional[str] = None,
-    db_path: Path | str = DEFAULT_DB_PATH,
+    db_path: Optional[Path | str] = None,
 ) -> list[QueryCard]:
     """List newest cards, with one entry for each spec-hash and mode pair."""
     path = _resolve_db_path(db_path)
@@ -585,6 +599,9 @@ def restore_card_result(
         effective_depth_range=card.effective_depth_range,
         profile_count=card.profile_count,
         profile_count_verified=card.profile_count_verified,
+        is_sample=card.is_sample,
+        n_selected=card.sample_n,
+        n_available=card.n_available,
     )
 
     analysis = analyze(df, card.spec, fetch_res)

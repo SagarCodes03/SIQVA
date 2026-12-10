@@ -234,6 +234,7 @@ def _run_spec_impl(
     from .planner import plan_request, PlanKind
     index = load_float_index()
     force_full = fetch_kwargs.pop("force_full", False)
+    sample_n_kw = fetch_kwargs.pop("sample_n", None)
     plan_decision = plan_request(spec, index=index, force_full=force_full)
 
     if plan_decision.plan == PlanKind.REFUSE:
@@ -260,6 +261,7 @@ def _run_spec_impl(
             wall_clock_budget=wall_clock_budget,
             fetcher_engine=sample_engine,
             float_index=index,
+            sample_n=sample_n_kw,
             **fetch_kwargs,
         )
     elif plan_decision.plan == PlanKind.CHUNKED or is_chunked_spec(spec, max_request_size=max_request_size):

@@ -38,7 +38,7 @@ from siqva.card import (
     rerun,
 )
 from siqva.fetcher import FetchResult, FetchStatus
-from siqva.floatindex import SAMPLE_STEPS
+from siqva.floatindex import SAMPLE_DEFAULT, SAMPLE_STEPS
 from siqva.gazetteer import KNOWN_REGIONS
 from siqva.interpretation import build_understood_from_spec, format_understood_as
 from siqva.llm_parser import (
@@ -932,6 +932,52 @@ def _ui_max_request_size() -> Optional[float]:
     if not is_size_guardrail_enabled():
         return None
     return DEFAULT_MAX_REQUEST_SIZE
+
+
+_COMPARE_FIG_PRIORITY: tuple[str, ...] = (
+    "profile",
+    "thermocline",
+    "tchp",
+    "acoustic",
+    "ts",
+    "hovmoller",
+    "buoyancy",
+    "ts_isopycnal",
+    "climatology",
+    "omz",
+    "drift",
+    "map",
+)
+
+
+def _resolve_compare_sample_n(
+    card: QueryCard,
+    sample_n_override: Optional[int] = None,
+) -> Optional[int]:
+    """Resolve effective sample size (12/24/48) for Compare Runs re-execution."""
+    if sample_n_override is not None:
+        return int(sample_n_override)
+    saved_n = getattr(card, "sample_n", None)
+    if saved_n is not None:
+        return int(saved_n)
+    if getattr(card, "is_sample", False) and card.profile_count in SAMPLE_STEPS:
+        return int(card.profile_count)
+    return None
+
+
+def _rerun_compare_card(
+    card: QueryCard,
+    sample_n_override: Optional[int] = None,
+) -> Optional[PipelineResult]:
+    """Re-run a saved card on Compare Runs honouring planner sampling settings."""
+    sample_n = _resolve_compare_sample_n(card, sample_n_override=sample_n_override)
+    run_kwargs: dict[str, object] = {
+        "force_refresh": False,
+        "max_request_size": _ui_max_request_size(),
+    }
+    if sample_n is not None:
+        run_kwargs["sample_n"] = sample_n
+    return run_spec(card.spec, **run_kwargs)
 
 
 def _render_top_bar(
@@ -1848,52 +1894,67 @@ elif st.session_state["active_page"] == "compare":
         card_a = all_cards[idx_a]
         card_b = all_cards[idx_b]
 
+        sample_options: list[Optional[int]] = [None, *SAMPLE_STEPS]
+        compare_sample_n = st.selectbox(
+            "Sample Size (for sampled runs)",
+            options=sample_options,
+            format_func=lambda n: f"Auto (saved / {SAMPLE_DEFAULT} profiles)" if n is None else f"{n} profiles",
+            index=0,
+            key="compare_sample_size",
+            help="Deterministic stratified sampling size applied when either run requires SAMPLE mode (12, 24, or 48 profiles).",
+        )
+
+        # Re-execute both cards using normal pipeline planner and sampling constraints
+        with st.spinner("Loading dual run visualizations..."):
+            try:
+                res_a = _rerun_compare_card(card_a, sample_n_override=compare_sample_n)
+            except Exception:
+                res_a = None
+            try:
+                res_b = _rerun_compare_card(card_b, sample_n_override=compare_sample_n)
+            except Exception:
+                res_b = None
+
+        disp_a = res_a.card if (res_a and res_a.card) else card_a
+        disp_b = res_b.card if (res_b and res_b.card) else card_b
+
         st.divider()
 
         # Delta Metrics Table
         st.markdown("### Comparative Metrics Delta")
         m1, m2, m3, m4, m5 = st.columns(5)
         with m1:
-            d_rows = card_b.row_count - card_a.row_count
-            st.metric("Rows", f"{card_b.row_count:,}", delta=f"{d_rows:,} vs A")
+            d_rows = disp_b.row_count - disp_a.row_count
+            st.metric("Rows", f"{disp_b.row_count:,}", delta=f"{d_rows:,} vs A")
         with m2:
-            d_prof = card_b.profile_count - card_a.profile_count
-            st.metric("Profiles", f"{card_b.profile_count:,}", delta=f"{d_prof:,} vs A")
+            d_prof = disp_b.profile_count - disp_a.profile_count
+            st.metric("Profiles", f"{disp_b.profile_count:,}", delta=f"{d_prof:,} vs A")
         with m3:
-            st.metric("QC Mode", f"{card_a.mode.value.title()} / {card_b.mode.value.title()}")
+            st.metric("QC Mode", f"{disp_a.mode.value.title()} / {disp_b.mode.value.title()}")
         with m4:
-            st.metric("Intent", f"{card_a.spec.intent.value.title()} / {card_b.spec.intent.value.title()}")
+            st.metric("Intent", f"{disp_a.spec.intent.value.title()} / {disp_b.spec.intent.value.title()}")
         with m5:
-            st.metric("Depth B", f"{card_b.effective_depth_range.min_depth:.0f}–{card_b.effective_depth_range.max_depth:.0f} dbar")
-
-        # Load results for both cards to render visualizations
-        with st.spinner("Loading dual run visualizations..."):
-            try:
-                res_a = run_spec(card_a.spec, force_refresh=False, max_request_size=_ui_max_request_size())
-            except Exception:
-                res_a = None
-            try:
-                res_b = run_spec(card_b.spec, force_refresh=False, max_request_size=_ui_max_request_size())
-            except Exception:
-                res_b = None
+            st.metric("Depth B", f"{disp_b.effective_depth_range.min_depth:.0f}–{disp_b.effective_depth_range.max_depth:.0f} dbar")
 
         st.markdown("### Side-by-Side Visualizations")
         v_col_a, v_col_b = st.columns(2)
-        with v_col_a:
-            st.markdown(f"**Run A: {html.escape(card_a.question or card_a.card_id[:8])}**")
-            if res_a and res_a.figures:
-                fig_key_a = next((k for k in ["profile", "thermocline", "tchp", "acoustic", "ts", "map"] if k in res_a.figures), next(iter(res_a.figures)))
-                st.plotly_chart(_style_fig(res_a.figures[fig_key_a]), use_container_width=True, theme=None, key=f"compare_chart_a_{card_a.card_id}")
-            else:
-                st.info("No figure available for Run A")
-
-        with v_col_b:
-            st.markdown(f"**Run B: {html.escape(card_b.question or card_b.card_id[:8])}**")
-            if res_b and res_b.figures:
-                fig_key_b = next((k for k in ["profile", "thermocline", "tchp", "acoustic", "ts", "map"] if k in res_b.figures), next(iter(res_b.figures)))
-                st.plotly_chart(_style_fig(res_b.figures[fig_key_b]), use_container_width=True, theme=None, key=f"compare_chart_b_{card_b.card_id}")
-            else:
-                st.info("No figure available for Run B")
+        for col, side_lbl, orig_card, res, chart_prefix in [
+            (v_col_a, "Run A", card_a, res_a, "compare_chart_a"),
+            (v_col_b, "Run B", card_b, res_b, "compare_chart_b"),
+        ]:
+            with col:
+                st.markdown(f"**{side_lbl}: {html.escape(orig_card.question or orig_card.card_id[:8])}**")
+                if res and res.fetch_result and res.fetch_result.is_sample:
+                    n_avail = getattr(res.fetch_result, "n_available", None) or (res.card.profile_count if res.card else orig_card.profile_count)
+                    n_sel = getattr(res.fetch_result, "n_selected", None) or (res.card.profile_count if res.card else orig_card.profile_count)
+                    st.info(SAMPLE_LABEL_TEMPLATE.format(n_selected=n_sel, n_available=f"{n_avail:,}"))
+                if res and res.figures:
+                    fig_key = next((k for k in _COMPARE_FIG_PRIORITY if k in res.figures), next(iter(res.figures)))
+                    st.plotly_chart(_style_fig(res.figures[fig_key]), use_container_width=True, theme=None, key=f"{chart_prefix}_{orig_card.card_id}")
+                elif res and res.error_message:
+                    st.warning(res.error_message)
+                else:
+                    st.info(f"No figure available for {side_lbl}")
 
 
 # ---------------------------------------------------------------------------
