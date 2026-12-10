@@ -108,3 +108,37 @@ def test_figure_json_size_reduction(large_dataset):
     assert size_capped_kb < size_uncapped_kb
     assert size_capped_kb < 200.0  # Well bounded for responsive browser rendering
 
+
+def test_ts_with_isopycnals_caps_and_annotates_large_dataset(large_dataset):
+    """Verify plot_ts_with_isopycnals caps scatter trace at <= 5,000 points and adds annotation."""
+    fig = plot_ts_with_isopycnals(large_dataset, lon=65.0, lat=15.0)
+    scatter_traces = [t for t in fig.data if t.type in ("scatter", "scattergl")]
+    assert len(scatter_traces) == 1
+    n_points = len(scatter_traces[0].x)
+    assert n_points <= MAX_PLOT_OBSERVATIONS
+
+    ann_texts = [ann.text for ann in fig.layout.annotations]
+    expected_substr = f"Showing {n_points:,} of {len(large_dataset):,} observations (sampled)"
+    assert any(expected_substr in t for t in ann_texts), f"Annotation not found in {ann_texts}"
+
+
+def test_duplicate_index_dataframe_still_enforces_5000_cap(large_dataset):
+    """Concatenated DataFrames with duplicate index labels must never exceed MAX_PLOT_OBSERVATIONS."""
+    # Replicate large 59k-row concatenated DataFrame with overlapping index labels
+    dup_df = pd.concat([large_dataset] * 6, ignore_index=False)  # 60,000 rows, duplicated 0..9999 index
+    assert len(dup_df) == 60_000
+    assert not dup_df.index.is_unique
+
+    sampled = _stratified_sample_observations(dup_df, max_points=MAX_PLOT_OBSERVATIONS)
+    assert len(sampled) <= MAX_PLOT_OBSERVATIONS
+
+    fig_ts = plot_ts_diagram(dup_df)
+    assert len(fig_ts.data[0].x) <= MAX_PLOT_OBSERVATIONS
+    assert any(f"of {len(dup_df):,} observations (sampled)" in (a.text or "") for a in fig_ts.layout.annotations)
+
+    fig_iso = plot_ts_with_isopycnals(dup_df, lon=65.0, lat=15.0)
+    scatter_traces = [t for t in fig_iso.data if t.type in ("scatter", "scattergl")]
+    assert len(scatter_traces) == 1
+    assert len(scatter_traces[0].x) <= MAX_PLOT_OBSERVATIONS
+    assert any(f"of {len(dup_df):,} observations (sampled)" in (a.text or "") for a in fig_iso.layout.annotations)
+

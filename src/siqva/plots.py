@@ -53,8 +53,10 @@ def _stratified_sample_observations(
         indices = np.linspace(0, len(df) - 1, max_points, dtype=int)
         return df.iloc[np.unique(indices)].copy()
 
-    # Stratified by profile: allocate sample quota per profile
-    groups = [group for _, group in df.groupby(group_cols, sort=True)]
+    # Stratified by profile using 0-based positional indices so duplicate index labels
+    # never expand selection above max_points.
+    pos_key_df = df[group_cols].reset_index(drop=True)
+    groups = [group for _, group in pos_key_df.groupby(group_cols, sort=True)]
     n_groups = len(groups)
     if n_groups == 0:
         return df
@@ -62,20 +64,38 @@ def _stratified_sample_observations(
     total_rows = len(df)
     target_ratio = max_points / total_rows
 
-    selected_indices: list[int] = []
+    selected_positions: list[int] = []
     for g in groups:
         g_len = len(g)
         k = max(1, int(round(g_len * target_ratio)))
-        # Select evenly spaced indices within group to preserve surface and deep structure
+        # Select evenly spaced positional indices within group to preserve surface and deep structure
         local_idx = np.unique(np.round(np.linspace(0, g_len - 1, k)).astype(int))
-        selected_indices.extend(g.index[local_idx].tolist())
+        selected_positions.extend(g.index[local_idx].tolist())
 
-    selected_indices = sorted(set(selected_indices))
-    if len(selected_indices) > max_points:
-        sub_idx = np.round(np.linspace(0, len(selected_indices) - 1, max_points)).astype(int)
-        selected_indices = [selected_indices[i] for i in sub_idx]
+    selected_positions = sorted(set(selected_positions))
+    if len(selected_positions) > max_points:
+        sub_idx = np.round(np.linspace(0, len(selected_positions) - 1, max_points)).astype(int)
+        selected_positions = [selected_positions[i] for i in sub_idx]
 
-    return df.loc[selected_indices].copy()
+    return df.iloc[selected_positions].copy()
+
+
+def _add_sampled_annotation(fig: go.Figure, shown: int, total: int) -> None:
+    """Attach standardized observation-sampling badge to a scatter figure."""
+    fig.add_annotation(
+        text=f"Showing {shown:,} of {total:,} observations (sampled)",
+        xref="paper",
+        yref="paper",
+        x=0.02,
+        y=0.98,
+        xanchor="left",
+        yanchor="top",
+        showarrow=False,
+        font=dict(color=THEME_TEXT, size=11),
+        bgcolor="rgba(10, 25, 40, 0.7)",
+        bordercolor=THEME_GRID,
+        borderwidth=1,
+    )
 
 
 def apply_theme(fig: go.Figure, title: Optional[str] = None) -> go.Figure:
@@ -315,20 +335,7 @@ def plot_ts_diagram(
     )
 
     if is_sampled:
-        fig.add_annotation(
-            text=f"Showing {len(sampled_df):,} of {total_obs:,} observations (sampled)",
-            xref="paper",
-            yref="paper",
-            x=0.02,
-            y=0.98,
-            xanchor="left",
-            yanchor="top",
-            showarrow=False,
-            font=dict(color=THEME_TEXT, size=11),
-            bgcolor="rgba(10, 25, 40, 0.7)",
-            bordercolor=THEME_GRID,
-            borderwidth=1,
-        )
+        _add_sampled_annotation(fig, len(sampled_df), total_obs)
 
     fig.update_layout(
         xaxis_title="Practical Salinity (PSAL)",
@@ -1407,20 +1414,7 @@ def plot_ts_with_isopycnals(
             ))
 
             if is_sampled:
-                fig.add_annotation(
-                    text=f"Showing {len(sampled_df):,} of {total_obs:,} observations (sampled)",
-                    xref="paper",
-                    yref="paper",
-                    x=0.02,
-                    y=0.98,
-                    xanchor="left",
-                    yanchor="top",
-                    showarrow=False,
-                    font=dict(color=THEME_TEXT, size=11),
-                    bgcolor="rgba(10, 25, 40, 0.7)",
-                    bordercolor=THEME_GRID,
-                    borderwidth=1,
-                )
+                _add_sampled_annotation(fig, len(sampled_df), total_obs)
 
             return _apply_siqva_theme(
                 fig,
@@ -1449,20 +1443,7 @@ def plot_ts_with_isopycnals(
     ))
 
     if is_sampled:
-        fig.add_annotation(
-            text=f"Showing {len(sampled_df):,} of {total_obs:,} observations (sampled)",
-            xref="paper",
-            yref="paper",
-            x=0.02,
-            y=0.98,
-            xanchor="left",
-            yanchor="top",
-            showarrow=False,
-            font=dict(color=THEME_TEXT, size=11),
-            bgcolor="rgba(10, 25, 40, 0.7)",
-            bordercolor=THEME_GRID,
-            borderwidth=1,
-        )
+        _add_sampled_annotation(fig, len(sampled_df), total_obs)
 
     return _apply_siqva_theme(
         fig,
