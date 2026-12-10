@@ -62,7 +62,7 @@ from .plots import (
     render_index_overview_map,
 )
 from .spec import DepthRange, Intent, QuerySpec, Variable
-from .validator import DEFAULT_MAX_REQUEST_SIZE
+from .validator import DEFAULT_MAX_REQUEST_SIZE, SpecValidationError, validate_depth_range, validate_structure
 import traceback
 import uuid
 
@@ -134,6 +134,16 @@ def _run_spec_impl(
 
     if wall_clock_budget is None:
         wall_clock_budget = get_wall_clock_budget()
+
+    try:
+        validate_structure(spec)
+    except SpecValidationError as exc:
+        return PipelineResult(
+            status=PipelineStatus.ERROR,
+            spec=spec,
+            question=question,
+            error_message=str(exc),
+        )
 
     # Metadata requests (Float Position Map) use local FloatIndex directly; no remote fetcher call
     if spec.intent == Intent.MAP:
@@ -506,10 +516,21 @@ def run(
     max_request_size: Optional[float] = DEFAULT_MAX_REQUEST_SIZE,
     wall_clock_budget: Optional[float] = None,
     fetcher_fn: Any = None,
+    depth_override: Optional[DepthRange] = None,
     **kwargs: Any,
 ) -> PipelineResult:
     """Execute end-to-end question processing: parse -> validate -> fetch -> analyze -> card."""
     try:
+        if depth_override is not None:
+            try:
+                validate_depth_range(depth_override)
+            except SpecValidationError as exc:
+                return PipelineResult(
+                    status=PipelineStatus.ERROR,
+                    question=question,
+                    error_message=str(exc),
+                )
+
         outcome: ParseOutcome = parse_detailed(
             question,
             today=today,
@@ -525,6 +546,17 @@ def run(
                 parse_outcome=outcome,
                 clarification=outcome.clarification,
                 error_message=outcome.clarification.message if outcome.clarification else "Clarification required.",
+            )
+
+        if depth_override is not None:
+            updated_prov = dict(outcome.provenance)
+            updated_prov["depth_range"] = "rules"
+            outcome = outcome.model_copy(
+                update={
+                    "spec": outcome.spec.model_copy(update={"depth_range": depth_override}),
+                    "understood": outcome.understood.model_copy(update={"depth_range": depth_override}),
+                    "provenance": updated_prov,
+                }
             )
 
         res = run_spec(

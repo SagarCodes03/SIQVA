@@ -250,3 +250,51 @@ def test_dispatch_clarification_query():
     assert len(msgs) == 1
     assert msgs[0].kind == "clarification"
     assert msgs[0].understood_as is not None
+
+
+def test_dispatch_depth_override_applies_and_validates(mock_fetcher):
+    seen_specs = []
+
+    def _recording_fetcher(spec, **kwargs):
+        seen_specs.append(spec)
+        return mock_fetcher(spec, **kwargs)
+
+    d_override = DepthRange(min_depth=100.0, max_depth=1500.0)
+    msgs, state = dispatch(
+        "temperature at 10N-15N, 60E-65E from 2022-01-01 to 2022-01-10",
+        depth_override=d_override,
+        fetcher_fn=_recording_fetcher,
+    )
+    assert len(msgs) == 1
+    assert msgs[0].kind == "result"
+    assert seen_specs[-1].depth_range == d_override
+    assert state.last_spec is not None
+    assert state.last_spec.depth_range == d_override
+    assert msgs[0].understood_as is not None
+    assert "1500" in msgs[0].understood_as
+
+    # Follow-up respects explicit depth_override
+    d_followup = DepthRange(min_depth=50.0, max_depth=900.0)
+    msgs2, state2 = dispatch(
+        "show salinity",
+        conversation_state=state,
+        depth_override=d_followup,
+        fetcher_fn=_recording_fetcher,
+    )
+    assert len(msgs2) == 1
+    assert msgs2[0].kind == "result"
+    assert seen_specs[-1].depth_range == d_followup
+    assert state2.last_spec is not None
+    assert state2.last_spec.depth_range == d_followup
+
+    # Depth exceeding 2000 dbar fails validation cleanly without corrupting state
+    msgs_err, state_err = dispatch(
+        "temperature in Arabian Sea in Jan 2022",
+        conversation_state=state2,
+        depth_override=DepthRange(min_depth=0.0, max_depth=2500.0),
+        fetcher_fn=_recording_fetcher,
+    )
+    assert len(msgs_err) == 1
+    assert msgs_err[0].kind == "error"
+    assert "2000" in msgs_err[0].text
+    assert state_err.last_spec == state2.last_spec

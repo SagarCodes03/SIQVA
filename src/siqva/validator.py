@@ -89,6 +89,22 @@ def format_oversized_suggestion(
     return " ".join(lines)
 
 
+def validate_depth_range(depth: DepthRange) -> None:
+    """Validate depth range bounds against core Argo limits (0 to 2000 dbar)."""
+    if depth.min_depth < 0:
+        raise SpecValidationError(
+            f"min_depth must be >= 0, got {depth.min_depth}"
+        )
+    if depth.min_depth > depth.max_depth:
+        raise SpecValidationError(
+            f"min_depth ({depth.min_depth}) cannot exceed max_depth ({depth.max_depth})"
+        )
+    if depth.max_depth > MAX_DEPTH_DBAR:
+        raise SpecValidationError(
+            f"max_depth ({depth.max_depth} dbar) cannot exceed {MAX_DEPTH_DBAR} dbar (core Argo profiling limit)."
+        )
+
+
 def validate_structure(spec: QuerySpec, allow_antimeridian: bool = False) -> None:
     """Validate physical constraints and structure of a QuerySpec.
 
@@ -156,18 +172,7 @@ def validate_structure(spec: QuerySpec, allow_antimeridian: bool = False) -> Non
 
     # 4. Depth range validation (defaults to 0-500 dbar when none specified)
     depth = spec.depth_range or DepthRange(min_depth=0.0, max_depth=500.0)
-    if depth.min_depth < 0:
-        raise SpecValidationError(
-            f"min_depth must be >= 0, got {depth.min_depth}"
-        )
-    if depth.min_depth > depth.max_depth:
-        raise SpecValidationError(
-            f"min_depth ({depth.min_depth}) cannot exceed max_depth ({depth.max_depth})"
-        )
-    if depth.max_depth > MAX_DEPTH_DBAR:
-        raise SpecValidationError(
-            f"max_depth ({depth.max_depth} dbar) cannot exceed {MAX_DEPTH_DBAR} dbar (core Argo profiling limit)."
-        )
+    validate_depth_range(depth)
 
 
 def validate_spec(

@@ -301,3 +301,51 @@ def test_mlops_page_and_toggle_hidden_without_admin(tmp_path):
         page_mlops_toggles = [t for t in at_admin.toggle if t.key == "page_mlops_toggle_btn"]
         assert len(page_mlops_toggles) == 1
 
+
+def test_chat_popover_depth_override_reaches_spec(tmp_path, sample_fetch_result):
+    """Changing Min/Max dbar in chat constraint popover updates the executed QuerySpec depth_range."""
+    db_file = tmp_path / "cards.sqlite"
+    cache_dir = tmp_path / "cache"
+    captured_specs = []
+
+    def _recording_fetch(spec, **kwargs):
+        captured_specs.append(spec)
+        return sample_fetch_result
+
+    with patch("siqva.pipeline.fetch", _recording_fetch), \
+         patch("siqva.card.DEFAULT_DB_PATH", db_file), \
+         patch("siqva.chat.DEFAULT_DB_PATH", db_file), \
+         patch("siqva.fetcher.DEFAULT_CACHE_DIR", cache_dir), \
+         patch.dict("os.environ", {"SIQVA_STREAM": "0"}):
+
+        at = AppTest.from_file(UI_PATH)
+        at.run(timeout=30)
+        assert len(at.exception) == 0
+
+        min_inputs = [n for n in at.number_input if n.key == "pin_min_dbar"]
+        max_inputs = [n for n in at.number_input if n.key == "pin_max_dbar"]
+        assert len(min_inputs) == 1 and len(max_inputs) == 1
+        min_inputs[0].set_value(100)
+        max_inputs[0].set_value(1200)
+
+        q_box = [t for t in at.text_area if t.key == "claude_query_box"][0]
+        q_box.input("temperature at 10N-15N, 60E-65E from 2022-01-01 to 2022-01-10")
+        send_btn = [b for b in at.button if b.key == "send_query_btn"][0]
+        send_btn.click()
+        at.run(timeout=30)
+
+        assert len(at.exception) == 0
+        assert len(captured_specs) == 1
+        assert captured_specs[0].depth_range == DepthRange(min_depth=100.0, max_depth=1200.0)
+
+        # Entering > 2000 dbar triggers validation error cleanly
+        max_inputs = [n for n in at.number_input if n.key == "pin_max_dbar"]
+        max_inputs[0].set_value(2500)
+        q_box = [t for t in at.text_area if t.key == "claude_query_box"][0]
+        q_box.input("temperature at 10N-15N, 60E-65E from 2022-01-01 to 2022-01-10")
+        send_btn = [b for b in at.button if b.key == "send_query_btn"][0]
+        send_btn.click()
+        at.run(timeout=30)
+        assert len(at.exception) == 0
+        assert any("2000" in m.text for m in at.session_state["chat_messages"])
+

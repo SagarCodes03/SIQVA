@@ -214,6 +214,7 @@ def handle_user_turn(
             question=user_text,
             conversation_state=c_state,
             mode=mode,
+            depth_override=depth_override,
             force_refresh=force_refresh,
             session_id=session_id,
             fetcher_fn=fetcher_fn,

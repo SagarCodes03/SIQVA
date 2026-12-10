@@ -25,7 +25,8 @@ from .followup import ConversationState, try_resolve_followup
 from .interpretation import build_understood_from_spec, format_understood_as
 from .pipeline import PipelineResult, PipelineStatus, run, run_spec
 from .router import RouteTarget, has_domain_signal, route
-from .spec import DataMode
+from .spec import DataMode, DepthRange
+from .validator import SpecValidationError, validate_depth_range
 
 MAX_QUESTION_LENGTH: int = 500
 MAX_STORED_MESSAGES: int = 100
@@ -466,6 +467,7 @@ def dispatch(
     question: str,
     conversation_state: Optional[ConversationState] = None,
     mode: Optional[DataMode] = None,
+    depth_override: Optional[DepthRange] = None,
     max_request_size: Optional[float] = None,
     force_refresh: bool = False,
     session_id: Optional[str] = None,
@@ -478,6 +480,7 @@ def dispatch(
         question: User query string.
         conversation_state: Prior conversation context for follow-up query resolution.
         mode: Explicit DataMode override (defaults to research).
+        depth_override: Explicit DepthRange override from UI constraint popover (0-2000 dbar).
         max_request_size: Optional size cap override.
         force_refresh: Bypass Parquet cache if True.
         session_id: Session identifier for multi-session isolation.
@@ -543,6 +546,13 @@ def dispatch(
             target_spec = followup.spec
             if mode is not None and target_spec.mode != mode:
                 target_spec = target_spec.model_copy(update={"mode": mode})
+            if depth_override is not None:
+                try:
+                    validate_depth_range(depth_override)
+                except SpecValidationError as exc:
+                    msg = ChatMessage(role="assistant", kind="error", text=str(exc))
+                    return [msg], c_state
+                target_spec = target_spec.model_copy(update={"depth_range": depth_override})
 
             res = run_spec(
                 target_spec,
@@ -631,6 +641,7 @@ def dispatch(
         force_refresh=force_refresh,
         max_request_size=max_request_size,
         session_id=session_id,
+        depth_override=depth_override,
     )
     if res.spec and mode is not None and res.spec.mode != mode:
         res = run_spec(
