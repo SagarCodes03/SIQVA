@@ -6,6 +6,8 @@ A lightweight, production-grade MLOps pipeline designed for academic evaluation 
 
 ## 1. Quick Commands
 
+> **Note:** `scripts/train_guardrail.py` and `mlflow ui` require `mlflow`, which is listed in `requirements-train.txt` (`pip install -r requirements-train.txt`) and omitted from runtime `requirements.txt`.
+
 ```bash
 # 1. Train model, compute SHA-256 data hash, and log to MLflow (< 0.5s)
 python scripts/train_guardrail.py
@@ -25,7 +27,7 @@ mlflow ui --backend-store-uri sqlite:///mlflow.db
 | Pillar | How SIQVA Implements It | Storage / Artifact |
 | :--- | :--- | :--- |
 | **1. Data Versioning** | SHA-256 hash (`hashlib.sha256`) of dataset logged to MLflow per run (replaces heavy DVC). | `data/guardrail_dataset.jsonl` |
-| **2. Guardrail Model** | Word + Char-WB TF-IDF fed to `CalibratedClassifierCV(LinearSVC)`. Robust to typos; runs in **0.5 ms**. | `models/guardrail_prod.joblib` (150 KB) |
+| **2. Guardrail Model** | Word + Char-WB TF-IDF fed to `CalibratedClassifierCV(LinearSVC)`. Robust to typos; runs in **0.5 ms**. | `models/guardrail_prod.joblib` (~590 KB; 604,193 bytes) |
 | **3. Experiment Tracking** | Local embedded SQLite tracking server & registered model `SIQVA_Guardrail`. | `sqlite:///mlflow.db` |
 | **4. CI/CD Quality Gate** | Automated pytest gate blocking commits if **Macro F1 < 0.90** or **latency ≥ 5.0 ms**. | `tests/test_mlops_gate.py` |
 | **5. Real-Time Drift** | Prediction confidence drift + Out-of-Vocabulary (OOV) ratio logged on every query. | `data/telemetry.sqlite` |

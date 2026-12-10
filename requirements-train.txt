@@ -1,0 +1,3 @@
+# Training-only dependencies for SIQVA (not included in runtime requirements.txt)
+# Used by scripts/train_guardrail.py and the MLflow UI dashboard
+mlflow
