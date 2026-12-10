@@ -16,8 +16,9 @@ from streamlit.testing.v1 import AppTest
 
 from tests.test_ui_smoke import MockProfileEngine
 
-CHAT_UI_PATH = Path("app/chat_ui.py")
-UI_PATH = Path("app/ui.py")
+REPO_ROOT = Path(__file__).resolve().parent.parent
+CHAT_UI_PATH = REPO_ROOT / "app" / "chat_ui.py"
+UI_PATH = REPO_ROOT / "app" / "ui.py"
 TARGET_ELEMENTS = {
     "plotly_chart",
     "button",
