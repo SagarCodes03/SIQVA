@@ -515,11 +515,17 @@ def restore_card_result(
     from .pipeline import PipelineResult, PipelineStatus
     from .plots import (
         plot_acoustic_profile,
+        plot_bgc_omz_profile,
         plot_cyclone_tchp,
         plot_depth_profile,
+        plot_float_drift_velocity,
+        plot_hovmoller_section,
         plot_position_map,
+        plot_regional_climatology_envelope,
+        plot_stability_buoyancy,
         plot_thermocline_and_barrier,
         plot_ts_diagram,
+        plot_ts_with_isopycnals,
     )
     from .spec import Intent, Variable
 
@@ -529,6 +535,25 @@ def restore_card_result(
     parquet_path = cache_path / f"{card.fetch_key}.parquet"
 
     script = generate_script(card)
+
+    if card.spec.intent == Intent.MAP and not parquet_path.exists():
+        try:
+            from .floatindex import load_float_index
+            from .plots import render_index_overview_map
+
+            index = load_float_index()
+            if index is not None and index.is_available:
+                fig, render_time_s, _ = render_index_overview_map(index, card.spec)
+                return PipelineResult(
+                    status=PipelineStatus.SUCCESS,
+                    spec=card.spec,
+                    card=card,
+                    script=script,
+                    figures={"map": fig},
+                    render_time_s=render_time_s,
+                )
+        except Exception:
+            pass
 
     if not parquet_path.exists():
         return PipelineResult(
@@ -598,9 +623,59 @@ def restore_card_result(
                 pass
         elif card.spec.intent == Intent.ACOUSTIC:
             try:
-                figures["acoustic"] = plot_acoustic_profile(df, rep_profile)
+                from .physics import compute_new_features
+
+                enriched_df, _ = compute_new_features(df, intent=Intent.ACOUSTIC)
+                figures["acoustic"] = plot_acoustic_profile(enriched_df, rep_profile)
             except Exception:
                 pass
+
+    param = "TEMP" if Variable.TEMP in card.spec.variables else ("PSAL" if Variable.PSAL in card.spec.variables else "TEMP")
+    mid_lat = (
+        (card.spec.region.lat_min + card.spec.region.lat_max) / 2.0
+        if card.spec.region
+        else (float(df["LATITUDE"].mean()) if "LATITUDE" in df else 0.0)
+    )
+    mid_lon = (
+        (card.spec.region.lon_min + card.spec.region.lon_max) / 2.0
+        if card.spec.region
+        else (float(df["LONGITUDE"].mean()) if "LONGITUDE" in df else 0.0)
+    )
+
+    if card.spec.intent == Intent.HOVMOLLER:
+        try:
+            figures["hovmoller"] = plot_hovmoller_section(df, param=param)
+        except Exception:
+            pass
+    elif card.spec.intent == Intent.BUOYANCY:
+        try:
+            figures["buoyancy"] = plot_stability_buoyancy(df, lat=mid_lat, lon=mid_lon)
+        except Exception:
+            pass
+    elif card.spec.intent == Intent.TS_ISOPYCNAL:
+        try:
+            figures["ts_isopycnal"] = plot_ts_with_isopycnals(df, lon=mid_lon, lat=mid_lat)
+        except Exception:
+            pass
+    elif card.spec.intent == Intent.CLIMATOLOGY:
+        try:
+            figures["climatology"] = plot_regional_climatology_envelope(
+                df,
+                param=param,
+                is_sample=getattr(card, "is_sample", False),
+            )
+        except Exception:
+            pass
+    elif card.spec.intent == Intent.OMZ:
+        try:
+            figures["omz"] = plot_bgc_omz_profile(df)
+        except Exception:
+            pass
+    elif card.spec.intent == Intent.DRIFT:
+        try:
+            figures["drift"] = plot_float_drift_velocity(df)
+        except Exception:
+            pass
 
     return PipelineResult(
         status=PipelineStatus.SUCCESS,

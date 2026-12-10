@@ -3,6 +3,7 @@
 import os
 from pathlib import Path
 import pandas as pd
+import plotly.graph_objects as go
 import pytest
 
 from siqva.card import (
@@ -133,3 +134,89 @@ def test_session_privacy_isolation(tmp_path: Path, monkeypatch):
     loaded_by_a = load_card(card_sess_a.card_id, session_id="session_A", db_path=db_file)
     assert loaded_by_a is not None
     assert loaded_by_a.card_id == card_sess_a.card_id
+
+
+_INTENT_PRIMARY_KEY = {
+    Intent.PROFILE: "profile",
+    Intent.MAP: "map",
+    Intent.TS: "ts",
+    Intent.TREND: "profile",
+    Intent.THERMOCLINE: "thermocline",
+    Intent.TCHP: "tchp",
+    Intent.ACOUSTIC: "acoustic",
+    Intent.HOVMOLLER: "hovmoller",
+    Intent.BUOYANCY: "buoyancy",
+    Intent.TS_ISOPYCNAL: "ts_isopycnal",
+    Intent.CLIMATOLOGY: "climatology",
+    Intent.OMZ: "omz",
+    Intent.DRIFT: "drift",
+}
+
+
+@pytest.mark.parametrize("intent", list(Intent))
+def test_restore_card_result_all_13_intents(intent: Intent, tmp_path: Path):
+    """Verify restore_card_result rebuilds the expected Plotly figure for all 13 intents."""
+    assert set(_INTENT_PRIMARY_KEY.keys()) == set(Intent)
+
+    spec = QuerySpec(
+        region=[60.0, 65.0, 10.0, 15.0],
+        date_range=["2022-01-01", "2022-01-31"],
+        variables=[Variable.TEMP, Variable.PSAL],
+        depth_range=DepthRange(min_depth=0.0, max_depth=500.0),
+        mode=DataMode.RESEARCH,
+        intent=intent,
+    )
+
+    depths = [5.0, 20.0, 40.0, 80.0, 120.0, 160.0, 200.0]
+    temps_c1 = [28.5, 28.0, 27.0, 24.5, 21.0, 18.0, 15.0]
+    temps_c2 = [28.0, 27.6, 26.5, 24.0, 20.5, 17.5, 14.5]
+    psals = [34.8, 34.9, 35.0, 35.1, 35.2, 35.3, 35.4]
+    doxy = [190.0, 170.0, 120.0, 60.0, 30.0, 20.0, 15.0]
+
+    rows = []
+    for cyc, t_list, dt_str, lat, lon in [
+        (1, temps_c1, "2022-01-05", 12.0, 62.0),
+        (2, temps_c2, "2022-01-15", 12.4, 62.5),
+    ]:
+        for pres, temp, psal, ox in zip(depths, t_list, psals, doxy):
+            rows.append({
+                "PLATFORM_NUMBER": 69001,
+                "CYCLE_NUMBER": cyc,
+                "PRES": pres,
+                "TEMP": temp,
+                "PSAL": psal,
+                "DOXY": ox,
+                "TIME": pd.Timestamp(dt_str),
+                "LATITUDE": lat,
+                "LONGITUDE": lon,
+            })
+    df = pd.DataFrame(rows)
+    parquet_path = tmp_path / f"{spec.fetch_key()}.parquet"
+    df.to_parquet(parquet_path)
+
+    fetch_res = FetchResult(
+        status=FetchStatus.SUCCESS,
+        data=df,
+        is_cached=True,
+        cache_key=spec.fetch_key(),
+        metadata=FetchMetadata(
+            src="float_index" if intent == Intent.MAP else "erddap",
+            source="erddap",
+            argopy_version="1.5.0",
+            xarray_version="2026.9.0",
+            fetch_timestamp="2026-11-07T00:00:00Z",
+            row_count=len(df),
+            profile_count=2,
+            data_hash="dummy_hash_13",
+            fetch_key=spec.fetch_key(),
+        ),
+    )
+    card = build_card(spec, fetch_res, question=f"restore {intent.value}")
+    res = restore_card_result(card, cache_dir=tmp_path)
+
+    expected_key = _INTENT_PRIMARY_KEY[intent]
+    assert res.status == PipelineStatus.SUCCESS
+    assert expected_key in res.figures, f"Missing figure '{expected_key}' for intent {intent.value}; got {list(res.figures)}"
+    fig = res.figures[expected_key]
+    assert isinstance(fig, go.Figure)
+    assert len(fig.data) >= 1
